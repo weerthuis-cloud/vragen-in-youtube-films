@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mijn bibliotheek — Vragen in YouTube-films</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <h1>Mijn bibliotheek</h1>
+  <nav class="topnav"><a href="index.html">Les maken</a> · <a href="bibliotheek.html">Mijn bibliotheek</a></nav>
+  <p class="sub">Hier staan de lessen die je op dit apparaat hebt gemaakt. Open een les opnieuw om hem te bewerken, deel de leerlinglink, of bekijk de resultaten.</p>
+
+  <div id="melding" class="melding"></div>
+
+  <div id="lijst"></div>
+
+  <div class="kaart" id="uitlegKaart" style="margin-top:18px;">
+    <p class="muted" style="margin:0;">Deze lijst wordt alleen op dit apparaat in deze browser bewaard. Er staan geen leerlinggegevens in, alleen de titel, de leerlingcode en je geheime docentlink. Gebruik je een andere computer, dan zie je die lessen hier niet. Een les uit de lijst halen verwijdert hem niet uit de database, alleen uit dit overzicht.</p>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+function toon(msg, type) {
+  const m = $("melding");
+  m.textContent = msg;
+  m.className = "melding " + (type || "");
+}
+function esc(s) { return (s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function escAttr(s) { return esc(s).replace(/"/g, "&quot;"); }
+
+const BIEB_SLEUTEL = "yq_bibliotheek_v1";
+function biebLees() {
+  try { return JSON.parse(localStorage.getItem(BIEB_SLEUTEL) || "[]"); } catch (e) { return []; }
+}
+function biebSchrijf(lijst) {
+  try { localStorage.setItem(BIEB_SLEUTEL, JSON.stringify(lijst)); } catch (e) {}
+}
+function basisUrl() { return location.href.split("/").slice(0, -1).join("/"); }
+function datumNL(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  return d.toLocaleDateString("nl-NL", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function render() {
+  const lijst = biebLees().sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
+  const c = $("lijst");
+  if (!lijst.length) {
+    c.innerHTML = `<div class="kaart bieb-leeg">Je hebt nog geen lessen op dit apparaat.<br><a href="index.html">Maak je eerste les →</a></div>`;
+    return;
+  }
+  c.innerHTML = "";
+  lijst.forEach(les => {
+    const leerling = `${basisUrl()}/kijk.html?code=${encodeURIComponent(les.code || "")}`;
+    const docent = `${basisUrl()}/resultaten.html?token=${encodeURIComponent(les.teacher_token || "")}`;
+    const bewerk = `${basisUrl()}/index.html?token=${encodeURIComponent(les.teacher_token || "")}`;
+    const blok = document.createElement("div");
+    blok.className = "kaart bieb-item";
+    blok.innerHTML = `
+      <h2 style="margin:0 0 2px;">${esc(les.title || "(zonder titel)")}</h2>
+      <div class="meta">Leerlingcode <span class="bieb-code">${esc(les.code || "—")}</span> · laatst bijgewerkt ${esc(datumNL(les.updated))}</div>
+      <div class="acties">
+        <button type="button" class="klein" data-open="${escAttr(bewerk)}">Openen / bewerken</button>
+        <button type="button" class="secundair klein" data-kopieer="${escAttr(leerling)}">Kopieer leerlinglink</button>
+        <button type="button" class="secundair klein" data-resultaten="${escAttr(docent)}">Resultaten</button>
+        <button type="button" class="gevaar klein" data-verwijder="${escAttr(les.teacher_token || "")}">Uit lijst halen</button>
+      </div>`;
+    c.appendChild(blok);
+  });
+  koppel();
+}
+
+function koppel() {
+  document.querySelectorAll("[data-open]").forEach(el =>
+    el.onclick = () => window.location.href = el.dataset.open);
+  document.querySelectorAll("[data-resultaten]").forEach(el =>
+    el.onclick = () => window.open(el.dataset.resultaten, "_blank"));
+  document.querySelectorAll("[data-kopieer]").forEach(el =>
+    el.onclick = () => { navigator.clipboard.writeText(el.dataset.kopieer); toon("Leerlinglink gekopieerd.", "ok"); });
+  document.querySelectorAll("[data-verwijder]").forEach(el =>
+    el.onclick = () => {
+      if (!confirm("Deze les uit je bibliotheekoverzicht halen? De les zelf en eventuele resultaten blijven in de database staan.")) return;
+      const lijst = biebLees().filter(l => l.teacher_token !== el.dataset.verwijder);
+      biebSchrijf(lijst);
+      render();
+      toon("Les uit de lijst gehaald.", "ok");
+    });
+}
+
+render();
+</script>
+</body>
+</html>

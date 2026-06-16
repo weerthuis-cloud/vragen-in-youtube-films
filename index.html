@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vragen in YouTube-films — Les maken</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <h1>Les maken</h1>
+  <nav class="topnav"><a href="index.html">Les maken</a> · <a href="bibliotheek.html">Mijn bibliotheek</a></nav>
+  <p class="sub">Laad een YouTube-reportage en zet er vragen in op de momenten die jij kiest. Leerlingen kijken daarna zelfstandig en beantwoorden de vragen.</p>
+
+  <div id="melding" class="melding"></div>
+
+  <div class="kaart">
+    <h2 style="margin-top:0;">Vragen importeren uit Word</h2>
+    <p class="muted">Heb je je vragen al in een Word-document staan? Upload het hieronder, dan vul ik de titel, de video en de vragen automatisch in. Werk met het vaste sjabloon zodat het foutloos wordt ingelezen.</p>
+    <div class="rij">
+      <input type="file" id="docxInput" accept=".docx" style="flex:1; min-width:200px;">
+      <a href="sjabloon-vragen.docx" download class="muted">Sjabloon downloaden</a>
+    </div>
+    <p class="muted" style="margin-top:8px;">Format per vraag: een regel met de tijd tussen blokhaken en het type, bijvoorbeeld <strong>[2:15] mc</strong> of <strong>[5:40] open</strong>. Daaronder de vraag. Bij meerkeuze elke optie op een eigen regel (een opsomming of met een streepje), en zet een sterretje <strong>*</strong> achter het juiste antwoord.</p>
+  </div>
+
+  <div class="kaart">
+    <label for="titel">Titel van de les</label>
+    <input type="text" id="titel" placeholder="Bijv. Reportage over de Tweede Wereldoorlog">
+
+    <label for="yturl">YouTube-link of video-ID</label>
+    <div class="rij">
+      <input type="url" id="yturl" placeholder="https://www.youtube.com/watch?v=..." style="flex:1">
+      <button type="button" class="secundair" id="laadBtn">Laad video</button>
+    </div>
+    <p class="muted">Plak de volledige link uit YouTube. De video verschijnt hieronder zodat je tijdstippen kunt prikken.</p>
+
+    <div id="previewWrap" style="display:none; margin-top:12px;">
+      <div class="player-wrap"><div id="player"></div></div>
+      <div class="rij" style="margin-top:10px;">
+        <span class="muted">Huidige tijd in de video: <strong id="huidigeTijd">0:00</strong></span>
+      </div>
+    </div>
+  </div>
+
+  <h2>Vragen</h2>
+  <div id="vragen"></div>
+  <div class="rij">
+    <button type="button" class="secundair" id="voegMcBtn">+ Meerkeuzevraag</button>
+    <button type="button" class="secundair" id="voegOpenBtn">+ Open vraag</button>
+  </div>
+
+  <div class="kaart" style="margin-top:20px;">
+    <div class="rij">
+      <button type="button" id="opslaanBtn" class="groot-knop">Les opslaan</button>
+    </div>
+  </div>
+
+  <div class="kaart" id="resultaatKaart" style="display:none;">
+    <h2 style="margin-top:0;">Klaar! Deel dit met je leerlingen</h2>
+    <p>Leerlingen gaan naar de leerlingpagina en voeren deze code in:</p>
+    <div class="code-groot" id="toonCode"></div>
+    <p>Of geef ze direct deze link (code zit er al in):</p>
+    <div class="linkdoos" id="leerlingLink"></div>
+    <button type="button" class="secundair klein" id="kopieerLeerling">Kopieer leerlinglink</button>
+
+    <h2>Alleen voor jou: resultaten</h2>
+    <p>Bewaar deze geheime link goed. Hiermee zie je de antwoorden, download je het Excelbestand en wis je de namen. Deel deze link <strong>niet</strong> met leerlingen.</p>
+    <div class="linkdoos" id="docentLink"></div>
+    <div class="rij">
+      <button type="button" class="secundair klein" id="kopieerDocent">Kopieer docentlink</button>
+      <button type="button" class="klein" id="openDocent">Open resultatenpagina</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+<script src="config.js"></script>
+<script>
+let vragen = [];        // {type, time, q, options:[], correct}
+let player = null;
+let bewerkToken = null; // gezet als we een bestaande les bewerken (?token=)
+let bewerkCode = null;  // leerlingcode van de les die we bewerken
+
+const $ = (id) => document.getElementById(id);
+function toon(msg, type) {
+  const m = $("melding");
+  m.textContent = msg;
+  m.className = "melding " + (type || "");
+  if (type) window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+// ---- YouTube preview-speler ----
+let ytApiKlaar = false, teLaden = null;
+function laadYtApi() {
+  if (window.YT && window.YT.Player) { ytApiKlaar = true; return; }
+  const tag = document.createElement("script");
+  tag.src = "https://www.youtube.com/iframe_api";
+  document.head.appendChild(tag);
+}
+window.onYouTubeIframeAPIReady = function () {
+  ytApiKlaar = true;
+  if (teLaden) { maakSpeler(teLaden); teLaden = null; }
+};
+let videoFout = false; // gezet als de speler een fout geeft
+function maakSpeler(videoId) {
+  videoFout = false;
+  $("previewWrap").style.display = "block";
+  if (player) { player.loadVideoById(videoId); return; }
+  if (!ytApiKlaar) { teLaden = videoId; return; }
+  player = new YT.Player("player", {
+    videoId: videoId,
+    playerVars: { rel: 0, modestbranding: 1 },
+    events: {
+      onReady: () => { videoFout = false; },
+      onStateChange: (e) => { if (e.data !== -1) videoFout = false; }, // speelt/buffert -> in orde
+      onError: (e) => {
+        videoFout = true;
+        const codes = {
+          2: "De video-link of het ID klopt niet.",
+          5: "De video kon niet in de speler worden geladen.",
+          100: "Deze video bestaat niet (meer) of is verwijderd.",
+          101: "De eigenaar staat afspelen buiten YouTube niet toe.",
+          150: "De eigenaar staat afspelen buiten YouTube niet toe."
+        };
+        toon("Let op: " + (codes[e.data] || "de video kan niet worden afgespeeld.") + " Controleer de YouTube-link voordat je opslaat.", "fout");
+      }
+    }
+  });
+}
+
+// Snelle bestaanscheck via de thumbnail (werkt zonder extra toestemmingen/CORS).
+// Een niet-bestaande video levert een 120x90 placeholder of een laadfout op.
+function checkVideoBestaat(videoId) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const klaar = (ok) => { img.onload = img.onerror = null; resolve(ok); };
+    img.onload = () => klaar(img.naturalWidth > 120); // echte thumbnail is 480 breed
+    img.onerror = () => klaar(false);
+    img.src = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    setTimeout(() => klaar(true), 4000); // bij twijfel niet blokkeren
+  });
+}
+setInterval(() => {
+  if (player && player.getCurrentTime) {
+    try { $("huidigeTijd").textContent = fmtTime(player.getCurrentTime()); } catch (e) {}
+  }
+}, 500);
+
+$("laadBtn").onclick = async () => {
+  const id = parseYouTubeId($("yturl").value);
+  if (!id) { toon("Geen geldige YouTube-link of video-ID herkend.", "fout"); return; }
+  toon("Video controleren...", "");
+  const bestaat = await checkVideoBestaat(id);
+  if (!bestaat) {
+    toon("Deze video lijkt niet te bestaan. Controleer de YouTube-link. Je kunt hem toch laden, maar dan speelt hij waarschijnlijk niet af.", "fout");
+  } else {
+    toon("", "");
+  }
+  maakSpeler(id);
+};
+
+// ---- Vragen bewerken ----
+function huidigeVideoTijd() {
+  if (player && player.getCurrentTime) { try { return Math.round(player.getCurrentTime()); } catch (e) {} }
+  return 0;
+}
+function voegVraagToe(type, data) {
+  const v = data || { type: type, time: huidigeVideoTijd(), q: "", options: type === "mc" ? ["", ""] : [], correct: 0 };
+  vragen.push(v);
+  renderVragen();
+}
+function renderVragen() {
+  const c = $("vragen");
+  c.innerHTML = "";
+  vragen.sort((a, b) => a.time - b.time);
+  vragen.forEach((v, i) => {
+    const blok = document.createElement("div");
+    blok.className = "vraag-blok";
+    const opties = (v.type === "mc") ? v.options.map((opt, oi) => `
+      <div class="optie-rij">
+        <input type="radio" name="correct-${i}" ${v.correct === oi ? "checked" : ""} data-correct="${i}" data-opt="${oi}" title="Markeer als juiste antwoord">
+        <input type="text" value="${escapeAttr(opt)}" data-opttext="${i}" data-oi="${oi}" placeholder="Antwoordoptie ${oi + 1}">
+        <button type="button" class="secundair klein" data-verwijderopt="${i}" data-oi="${oi}">×</button>
+      </div>`).join("") : "";
+    blok.innerHTML = `
+      <div class="kop">
+        <strong>${v.type === "mc" ? "Meerkeuze" : "Open vraag"} #${i + 1}</strong>
+        <div class="rij">
+          <label style="margin:0; font-weight:600;">Op tijd:</label>
+          <input type="text" value="${fmtTime(v.time)}" data-tijd="${i}" style="width:80px" title="Tijdstip in m:ss">
+          <button type="button" class="secundair klein" data-nu="${i}">Gebruik huidige tijd</button>
+          <button type="button" class="gevaar klein" data-verwijder="${i}">Verwijder</button>
+        </div>
+      </div>
+      <label>Vraag</label>
+      <textarea data-vraag="${i}" placeholder="Typ hier de vraag...">${escapeHtml(v.q)}</textarea>
+      ${v.type === "mc" ? `<label>Antwoordopties <span class="muted">(vink de juiste aan)</span></label>${opties}
+        <button type="button" class="secundair klein" data-voegopt="${i}">+ Optie</button>` : ""}
+    `;
+    c.appendChild(blok);
+  });
+  koppelVraagEvents();
+}
+function koppelVraagEvents() {
+  document.querySelectorAll("[data-vraag]").forEach(el =>
+    el.oninput = e => { vragen[+e.target.dataset.vraag].q = e.target.value; });
+  document.querySelectorAll("[data-tijd]").forEach(el =>
+    el.onchange = e => { vragen[+e.target.dataset.tijd].time = parseTime(e.target.value); renderVragen(); });
+  document.querySelectorAll("[data-nu]").forEach(el =>
+    el.onclick = e => { vragen[+e.target.dataset.nu].time = huidigeVideoTijd(); renderVragen(); });
+  document.querySelectorAll("[data-verwijder]").forEach(el =>
+    el.onclick = e => { vragen.splice(+e.target.dataset.verwijder, 1); renderVragen(); });
+  document.querySelectorAll("[data-opttext]").forEach(el =>
+    el.oninput = e => { vragen[+e.target.dataset.opttext].options[+e.target.dataset.oi] = e.target.value; });
+  document.querySelectorAll("[data-correct]").forEach(el =>
+    el.onchange = e => { vragen[+e.target.dataset.correct].correct = +e.target.dataset.opt; });
+  document.querySelectorAll("[data-voegopt]").forEach(el =>
+    el.onclick = e => { vragen[+e.target.dataset.voegopt].options.push(""); renderVragen(); });
+  document.querySelectorAll("[data-verwijderopt]").forEach(el =>
+    el.onclick = e => {
+      const vi = +e.target.dataset.verwijderopt, oi = +e.target.dataset.oi;
+      if (vragen[vi].options.length <= 2) { toon("Een meerkeuzevraag heeft minstens 2 opties nodig.", "fout"); return; }
+      vragen[vi].options.splice(oi, 1);
+      if (vragen[vi].correct >= vragen[vi].options.length) vragen[vi].correct = 0;
+      renderVragen();
+    });
+}
+function escapeHtml(s) { return (s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function escapeAttr(s) { return escapeHtml(s).replace(/"/g, "&quot;"); }
+
+$("voegMcBtn").onclick = () => voegVraagToe("mc");
+$("voegOpenBtn").onclick = () => voegVraagToe("open");
+
+// ---- Word-import (.docx) ----
+// Leest een Word-document met behulp van mammoth en zet het om naar vragen.
+// Format: per vraag een kopregel "[m:ss] mc" of "[m:ss] open", daaronder de vraag.
+// Bij meerkeuze elke optie op een eigen regel (lijst of streepje); sterretje = juist.
+const HEADER_RE = /^\[\s*(\d{1,3}:\d{2}|\d{1,5})\s*\]\s*(mc|meerkeuze|meerkeuzevraag|open|openvraag)?\b\s*[:.\-–]?\s*(.*)$/i;
+
+function isOptieRegel(tekst, isLi) {
+  return isLi || /^[-•*‣◦·]\s+/.test(tekst);
+}
+
+function parseBlokken(blokken) {
+  // blokken: [{tekst, isLi}] in documentvolgorde
+  const result = { titel: null, video: null, vragen: [] };
+  let huidige = null;
+  const sluitAf = () => { if (huidige) { result.vragen.push(huidige); huidige = null; } };
+
+  for (const blok of blokken) {
+    const tekst = (blok.tekst || "").trim();
+    if (!tekst) continue;
+
+    // Titel: / Video: (alleen buiten een vraag herkennen)
+    if (!huidige && /^titel\s*:/i.test(tekst)) { result.titel = tekst.replace(/^titel\s*:/i, "").trim(); continue; }
+    if (!huidige && /^(video|youtube|link|url)\s*:/i.test(tekst)) { result.video = tekst.replace(/^(video|youtube|link|url)\s*:/i, "").trim(); continue; }
+
+    const m = tekst.match(HEADER_RE);
+    if (m) {
+      sluitAf();
+      const time = parseTime(m[1]);
+      let type = (m[2] || "").toLowerCase();
+      type = (type.startsWith("mc") || type.startsWith("meerkeuze")) ? "mc"
+           : (type.startsWith("open")) ? "open" : null; // null = afleiden
+      huidige = { type: type, time: time, q: (m[3] || "").trim(), options: [], correct: 0, _typeExpliciet: !!type };
+      continue;
+    }
+
+    if (!huidige) continue; // tekst voor de eerste vraag negeren
+
+    if (isOptieRegel(tekst, blok.isLi)) {
+      let opt = tekst.replace(/^[-•*‣◦·]\s+/, "").trim();
+      let juist = false;
+      // markeringen voor juist antwoord: sterretje aan begin/eind, of (juist)/[x]
+      if (/\s\*$/.test(opt) || /^\*\s*/.test(opt.replace(/^[-•]\s*/, ""))) juist = true;
+      if (/\((juist|goed|correct)\)\s*$/i.test(opt) || /\[\s*x\s*\]\s*$/i.test(opt)) juist = true;
+      opt = opt.replace(/\s*\*$/, "").replace(/^\*\s*/, "")
+               .replace(/\s*\((juist|goed|correct)\)\s*$/i, "")
+               .replace(/\s*\[\s*x\s*\]\s*$/i, "").trim();
+      if (huidige.type === null) huidige.type = "mc"; // opties gevonden -> meerkeuze
+      if (huidige.type === "mc") {
+        huidige.options.push(opt);
+        if (juist) huidige.correct = huidige.options.length - 1;
+      }
+      continue;
+    }
+
+    // gewone tekstregel -> onderdeel van de vraag
+    huidige.q = (huidige.q ? huidige.q + " " : "") + tekst;
+  }
+  sluitAf();
+  // type afleiden waar nog onbekend
+  result.vragen.forEach(v => { if (!v.type) v.type = v.options.length ? "mc" : "open"; delete v._typeExpliciet; });
+  return result;
+}
+
+function htmlNaarBlokken(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const blokken = [];
+  doc.body.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6").forEach(el => {
+    blokken.push({ tekst: el.textContent, isLi: el.tagName.toLowerCase() === "li" });
+  });
+  return blokken;
+}
+
+function controleerImport(parsed) {
+  const fouten = [];
+  parsed.vragen.forEach((v, i) => {
+    if (!v.q || !v.q.trim()) fouten.push(`Vraag ${i + 1} heeft geen tekst.`);
+    if (v.type === "mc" && v.options.filter(o => o.trim()).length < 2)
+      fouten.push(`Meerkeuzevraag ${i + 1} heeft minder dan 2 opties.`);
+  });
+  return fouten;
+}
+
+$("docxInput").onchange = async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  if (typeof mammoth === "undefined") { toon("De Word-leesmodule kon niet laden (geen internet?).", "fout"); return; }
+  toon("Word-document inlezen...", "");
+  try {
+    const buf = await file.arrayBuffer();
+    const { value: html } = await mammoth.convertToHtml({ arrayBuffer: buf });
+    const parsed = parseBlokken(htmlNaarBlokken(html));
+
+    if (!parsed.vragen.length) {
+      toon("Geen vragen herkend. Controleer of elke vraag begint met de tijd tussen blokhaken, bijv. [2:15] mc.", "fout");
+      return;
+    }
+    // Titel en video overnemen als ze in het document staan
+    if (parsed.titel && !$("titel").value.trim()) $("titel").value = parsed.titel;
+    let videoWaarschuwing = "";
+    if (parsed.video) {
+      const id = parseYouTubeId(parsed.video);
+      if (id) {
+        $("yturl").value = parsed.video;
+        const bestaat = await checkVideoBestaat(id);
+        if (!bestaat) videoWaarschuwing = " Let op: de video in het document lijkt niet te bestaan. Controleer de YouTube-link.";
+        maakSpeler(id);
+      } else {
+        videoWaarschuwing = " Let op: de video-link in het document werd niet herkend.";
+      }
+    }
+    // Vragen toevoegen aan wat er al staat
+    parsed.vragen.forEach(v => vragen.push({
+      type: v.type, time: v.time || 0, q: (v.q || "").trim(),
+      options: v.type === "mc" ? v.options : [], correct: v.correct || 0
+    }));
+    renderVragen();
+
+    const fouten = controleerImport(parsed);
+    const aantal = parsed.vragen.length;
+    if (fouten.length || videoWaarschuwing) {
+      toon(`${aantal} vraag/vragen geïmporteerd, maar let op: ` + fouten.join(" ") + videoWaarschuwing, "fout");
+    } else {
+      toon(`${aantal} vraag/vragen geïmporteerd. Controleer ze en sla op.`, "ok");
+    }
+  } catch (err) {
+    toon("Kon het Word-document niet lezen: " + err.message, "fout");
+  } finally {
+    e.target.value = ""; // zelfde bestand opnieuw kunnen kiezen
+  }
+};
+
+// ---- Mijn bibliotheek (lokaal op dit apparaat) ----
+const BIEB_SLEUTEL = "yq_bibliotheek_v1";
+function biebLees() {
+  try { return JSON.parse(localStorage.getItem(BIEB_SLEUTEL) || "[]"); } catch (e) { return []; }
+}
+function biebSchrijf(lijst) {
+  try { localStorage.setItem(BIEB_SLEUTEL, JSON.stringify(lijst)); } catch (e) {}
+}
+function biebBewaar(les) {
+  // les: {title, code, teacher_token, youtube_id}
+  const lijst = biebLees();
+  const nu = new Date().toISOString();
+  const bestaand = lijst.find(l => l.teacher_token === les.teacher_token);
+  if (bestaand) {
+    bestaand.title = les.title;
+    if (les.code) bestaand.code = les.code;
+    if (les.youtube_id) bestaand.youtube_id = les.youtube_id;
+    bestaand.updated = nu;
+  } else {
+    lijst.push({ ...les, created: nu, updated: nu });
+  }
+  biebSchrijf(lijst);
+}
+
+// ---- Opslaan ----
+function valideer() {
+  if (!$("titel").value.trim()) return "Geef de les een titel.";
+  const id = parseYouTubeId($("yturl").value);
+  if (!id) return "Laad eerst een geldige YouTube-video.";
+  if (videoFout) return "De video kan niet worden afgespeeld. Controleer de YouTube-link voordat je opslaat.";
+  if (vragen.length === 0) return "Voeg minstens één vraag toe.";
+  for (let i = 0; i < vragen.length; i++) {
+    const v = vragen[i];
+    if (!v.q.trim()) return `Vraag #${i + 1} heeft nog geen tekst.`;
+    if (v.type === "mc") {
+      if (v.options.filter(o => o.trim()).length < 2) return `Meerkeuzevraag #${i + 1} heeft minstens 2 ingevulde opties nodig.`;
+      if (!v.options[v.correct] || !v.options[v.correct].trim()) return `Markeer bij vraag #${i + 1} een geldig juist antwoord.`;
+    }
+  }
+  return null;
+}
+$("opslaanBtn").onclick = async () => {
+  const fout = valideer();
+  if (fout) { toon(fout, "fout"); return; }
+  $("opslaanBtn").disabled = true;
+  toon("Bezig met opslaan...", "");
+  const payload = vragen.map(v => v.type === "mc"
+    ? { time: v.time, type: "mc", q: v.q.trim(), options: v.options.map(o => o.trim()).filter(o => o), correct: v.correct }
+    : { time: v.time, type: "open", q: v.q.trim() });
+  const id = parseYouTubeId($("yturl").value);
+  try {
+    if (bewerkToken) {
+      await callRpc("yq_update_lesson", { p_token: bewerkToken, p_title: $("titel").value, p_youtube_id: id, p_questions: payload });
+      biebBewaar({ title: $("titel").value, code: bewerkCode, teacher_token: bewerkToken, youtube_id: id });
+      toon("Wijzigingen opgeslagen.", "ok");
+    } else {
+      const res = await callRpc("yq_create_lesson", { p_title: $("titel").value, p_youtube_id: id, p_questions: payload });
+      const r = Array.isArray(res) ? res[0] : res;
+      biebBewaar({ title: $("titel").value, code: r.code, teacher_token: r.teacher_token, youtube_id: id });
+      toonResultaat(r.code, r.teacher_token);
+      toon("Les opgeslagen.", "ok");
+    }
+  } catch (e) {
+    toon("Opslaan mislukt: " + e.message, "fout");
+  } finally {
+    $("opslaanBtn").disabled = false;
+  }
+};
+
+function basisUrl() { return location.href.split("/").slice(0, -1).join("/"); }
+function toonResultaat(code, token) {
+  const leerling = `${basisUrl()}/kijk.html?code=${code}`;
+  const docent = `${basisUrl()}/resultaten.html?token=${token}`;
+  $("toonCode").textContent = code;
+  $("leerlingLink").textContent = leerling;
+  $("docentLink").textContent = docent;
+  $("openDocent").onclick = () => window.open(docent, "_blank");
+  $("kopieerLeerling").onclick = () => { navigator.clipboard.writeText(leerling); toon("Leerlinglink gekopieerd.", "ok"); };
+  $("kopieerDocent").onclick = () => { navigator.clipboard.writeText(docent); toon("Docentlink gekopieerd.", "ok"); };
+  $("resultaatKaart").style.display = "block";
+  $("resultaatKaart").scrollIntoView({ behavior: "smooth" });
+}
+
+// ---- Bestaande les bewerken via ?token= ----
+async function laadBestaand() {
+  const token = new URLSearchParams(location.search).get("token");
+  if (!token) return;
+  try {
+    const data = await callRpc("yq_get_lesson_admin", { p_token: token });
+    if (!data) return;
+    bewerkToken = token;
+    bewerkCode = data.code || null;
+    $("titel").value = data.title || "";
+    $("yturl").value = "https://www.youtube.com/watch?v=" + data.youtube_id;
+    maakSpeler(data.youtube_id);
+    vragen = (data.questions || []).map(v => ({
+      type: v.type || "open", time: v.time || 0, q: v.q || "",
+      options: v.options || [], correct: v.correct || 0
+    }));
+    renderVragen();
+    $("opslaanBtn").textContent = "Wijzigingen opslaan";
+    toon("Bestaande les geladen. Je bewerkt nu een opgeslagen les.", "ok");
+  } catch (e) {
+    toon("Kon bestaande les niet laden: " + e.message, "fout");
+  }
+}
+
+laadYtApi();
+laadBestaand();
+</script>
+</body>
+</html>

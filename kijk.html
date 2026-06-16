@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reportage kijken</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <div id="melding" class="melding"></div>
+
+  <!-- Stap 1: inloggen -->
+  <div class="kaart" id="loginKaart">
+    <h1>Meedoen met de reportage</h1>
+    <p class="sub">Voer de code in die je van je docent kreeg en je eigen naam.</p>
+    <label for="code">Code</label>
+    <input type="text" id="code" placeholder="Bijv. RJB5A7" maxlength="6" style="text-transform:uppercase; letter-spacing:3px; font-weight:700;">
+    <label for="naam">Je naam (voor- en achternaam)</label>
+    <input type="text" id="naam" placeholder="Bijv. Anne de Vries" maxlength="80">
+    <p class="muted">Je naam is alleen zichtbaar voor je docent en wordt na de les gewist.</p>
+    <div class="rij" style="margin-top:14px;">
+      <button type="button" id="startBtn" class="groot-knop">Start</button>
+    </div>
+  </div>
+
+  <!-- Stap 2: kijken -->
+  <div id="kijkKaart" style="display:none;">
+    <h1 id="lesTitel"></h1>
+    <p class="sub" id="welkom"></p>
+    <div class="player-wrap"><div id="player"></div></div>
+    <p class="muted center" style="margin-top:10px;">De video stopt vanzelf bij elke vraag. Beantwoord de vraag om verder te kijken.</p>
+
+    <!-- Vraag-overlay -->
+    <div id="vraagOverlay" class="vraag-overlay" style="display:none;">
+      <h2 id="vraagTitel">Vraag</h2>
+      <p id="vraagTekst" style="font-size:1.1rem; font-weight:600;"></p>
+      <div id="keuzes"></div>
+      <textarea id="openAntwoord" placeholder="Typ hier je antwoord..." style="display:none;"></textarea>
+      <div class="rij" style="margin-top:12px;">
+        <button type="button" id="verstuurBtn" class="groot-knop">Verstuur antwoord</button>
+      </div>
+    </div>
+
+    <div id="klaarKaart" class="kaart center" style="display:none; margin-top:18px;">
+      <h2 style="margin-top:0;">Je bent klaar 🎉</h2>
+      <p>Alle vragen zijn beantwoord. Je kunt dit scherm sluiten.</p>
+    </div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+function toon(msg, type) {
+  const m = $("melding");
+  m.textContent = msg;
+  m.className = "melding " + (type || "");
+  if (type) window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+let lesCode = "", naam = "", vragen = [], player = null;
+let gevraagd = {};       // index -> true zodra getoond/beantwoord
+let huidigeVraag = -1;
+let gekozenIndex = null;
+
+// Code uit URL vooraf invullen
+const urlCode = new URLSearchParams(location.search).get("code");
+if (urlCode) $("code").value = urlCode.toUpperCase();
+
+// ---- YouTube API ----
+let ytApiKlaar = false, teLaden = null;
+const tag = document.createElement("script");
+tag.src = "https://www.youtube.com/iframe_api";
+document.head.appendChild(tag);
+window.onYouTubeIframeAPIReady = function () {
+  ytApiKlaar = true;
+  if (teLaden) { maakSpeler(teLaden); teLaden = null; }
+};
+function maakSpeler(videoId) {
+  if (!ytApiKlaar) { teLaden = videoId; return; }
+  // fs:0 zet de fullscreen-knop van YouTube uit, zodat de vragen altijd in
+  // beeld komen. Verder bewust de minimale, werkende configuratie: geen
+  // expliciete origin (dat veroorzaakte fout 153).
+  player = new YT.Player("player", {
+    videoId: videoId,
+    playerVars: { rel: 0, modestbranding: 1, controls: 1, fs: 0 },
+    events: { onStateChange: opStateChange }
+  });
+}
+function opStateChange(e) {
+  if (e.data === YT.PlayerState.ENDED) checkKlaar();
+}
+
+// ---- Vraag-detectie ----
+setInterval(() => {
+  if (!player || !player.getCurrentTime || huidigeVraag !== -1) return;
+  let t;
+  try { t = player.getCurrentTime(); } catch (e) { return; }
+  for (let i = 0; i < vragen.length; i++) {
+    if (!gevraagd[i] && t >= vragen[i].time) { toonVraag(i); break; }
+  }
+}, 400);
+
+function toonVraag(i) {
+  huidigeVraag = i;
+  gevraagd[i] = true;
+  gekozenIndex = null;
+  if (player && player.pauseVideo) player.pauseVideo();
+  const v = vragen[i];
+  $("vraagTitel").textContent = (v.type === "mc" ? "Meerkeuzevraag" : "Open vraag");
+  $("vraagTekst").textContent = v.q;
+  const keuzes = $("keuzes");
+  keuzes.innerHTML = "";
+  if (v.type === "mc") {
+    $("openAntwoord").style.display = "none";
+    (v.options || []).forEach((opt, oi) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "keuze";
+      b.textContent = opt;
+      b.onclick = () => {
+        gekozenIndex = oi;
+        document.querySelectorAll(".keuze").forEach(k => k.classList.remove("gekozen"));
+        b.classList.add("gekozen");
+      };
+      keuzes.appendChild(b);
+    });
+  } else {
+    $("openAntwoord").style.display = "block";
+    $("openAntwoord").value = "";
+  }
+  $("vraagOverlay").style.display = "block";
+  $("vraagOverlay").scrollIntoView({ behavior: "smooth" });
+}
+
+$("verstuurBtn").onclick = async () => {
+  const v = vragen[huidigeVraag];
+  let antwoord = "", choice = null;
+  if (v.type === "mc") {
+    if (gekozenIndex === null) { toon("Kies eerst een antwoord.", "fout"); return; }
+    choice = gekozenIndex;
+    antwoord = v.options[gekozenIndex];
+  } else {
+    antwoord = $("openAntwoord").value.trim();
+    if (!antwoord) { toon("Typ eerst een antwoord.", "fout"); return; }
+  }
+  $("verstuurBtn").disabled = true;
+  try {
+    await callRpc("yq_submit_answer", {
+      p_code: lesCode, p_student_name: naam,
+      p_question_index: huidigeVraag, p_answer: antwoord, p_choice_index: choice
+    });
+    toon("", "");
+    $("vraagOverlay").style.display = "none";
+    huidigeVraag = -1;
+    if (player && player.playVideo) player.playVideo();
+    checkKlaar();
+  } catch (e) {
+    toon("Versturen mislukt: " + e.message + " (probeer opnieuw)", "fout");
+  } finally {
+    $("verstuurBtn").disabled = false;
+  }
+};
+
+function checkKlaar() {
+  const alles = vragen.every((_, i) => gevraagd[i]);
+  if (alles && huidigeVraag === -1) {
+    $("klaarKaart").style.display = "block";
+  }
+}
+
+// ---- Start ----
+$("startBtn").onclick = async () => {
+  const code = $("code").value.trim().toUpperCase();
+  const n = $("naam").value.trim();
+  if (!code) { toon("Voer de code in.", "fout"); return; }
+  if (!n) { toon("Voer je naam in.", "fout"); return; }
+  $("startBtn").disabled = true;
+  try {
+    const les = await callRpc("yq_get_lesson", { p_code: code });
+    if (!les) { toon("Geen les gevonden met deze code. Controleer de code.", "fout"); $("startBtn").disabled = false; return; }
+    lesCode = code; naam = n;
+    vragen = (les.questions || []).slice().sort((a, b) => a.time - b.time);
+    $("lesTitel").textContent = les.title;
+    $("welkom").textContent = "Welkom, " + n + "! Bekijk de reportage.";
+    $("loginKaart").style.display = "none";
+    $("kijkKaart").style.display = "block";
+    maakSpeler(les.youtube_id);
+    if (vragen.length === 0) $("klaarKaart").style.display = "block";
+  } catch (e) {
+    toon("Er ging iets mis: " + e.message, "fout");
+    $("startBtn").disabled = false;
+  }
+};
+
+</script>
+</body>
+</html>

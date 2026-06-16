@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resultaten — docent</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap wrap-breed">
+  <h1>Resultaten</h1>
+  <div id="melding" class="melding"></div>
+
+  <!-- Token invoeren als die niet in de URL staat -->
+  <div class="kaart" id="tokenKaart" style="display:none;">
+    <label for="tokenInput">Plak hier je geheime docentlink of -token</label>
+    <input type="text" id="tokenInput" placeholder="resultaten.html?token=... of alleen de token">
+    <div class="rij" style="margin-top:12px;"><button type="button" id="tokenBtn">Resultaten ophalen</button></div>
+  </div>
+
+  <div id="inhoud" style="display:none;">
+    <div class="kaart">
+      <h2 style="margin-top:0;" id="lesTitel"></h2>
+      <p class="muted">Leerlingcode: <strong id="lesCode"></strong> · <span id="aantalInfo"></span></p>
+      <div class="rij">
+        <button type="button" id="excelBtn">⬇ Download Excel (.xlsx)</button>
+        <button type="button" class="secundair" id="verversBtn">Ververs</button>
+        <button type="button" class="gevaar" id="wisBtn">Namen + antwoorden wissen</button>
+      </div>
+      <p class="muted" style="margin-top:10px;">AVG: download eerst het Excelbestand voor je nakijkt. Wis daarna de namen en antwoorden. De les zelf (video + vragen) blijft bewaard, alleen leerlinggegevens worden verwijderd.</p>
+    </div>
+
+    <h2>Overzicht per leerling</h2>
+    <div class="kaart" style="padding:0; overflow:auto;">
+      <table id="overzichtTabel"></table>
+    </div>
+
+    <h2>Alle antwoorden</h2>
+    <div class="kaart" style="padding:0; overflow:auto; max-height:60vh;">
+      <table id="detailTabel"></table>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="config.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+function toon(msg, type) {
+  const m = $("melding");
+  m.textContent = msg;
+  m.className = "melding " + (type || "");
+}
+function tokenUitInvoer(s) {
+  s = (s || "").trim();
+  const m = s.match(/token=([0-9a-fA-F-]{36})/);
+  if (m) return m[1];
+  if (/^[0-9a-fA-F-]{36}$/.test(s)) return s;
+  return null;
+}
+
+let token = null, lesInfo = null, rijen = [];
+
+async function laad() {
+  try {
+    toon("Bezig met laden...", "");
+    lesInfo = await callRpc("yq_get_lesson_admin", { p_token: token });
+    rijen = await callRpc("yq_get_results", { p_token: token }) || [];
+    toon("", "");
+    render();
+  } catch (e) {
+    toon("Kon resultaten niet laden: " + e.message, "fout");
+    $("tokenKaart").style.display = "block";
+    $("inhoud").style.display = "none";
+  }
+}
+
+function render() {
+  $("inhoud").style.display = "block";
+  $("tokenKaart").style.display = "none";
+  $("lesTitel").textContent = lesInfo.title;
+  $("lesCode").textContent = lesInfo.code;
+  const namen = [...new Set(rijen.map(r => r.student_name))];
+  $("aantalInfo").textContent = `${namen.length} leerling(en), ${rijen.length} antwoord(en)`;
+
+  const vragen = lesInfo.questions || [];
+  const mcIndexen = vragen.map((v, i) => v.type === "mc" ? i : -1).filter(i => i >= 0);
+
+  // Overzicht per leerling: aantal beantwoord + MC-score
+  let oh = "<tr><th>Leerling</th><th>Beantwoord</th><th>Goed (meerkeuze)</th></tr>";
+  namen.sort((a, b) => a.localeCompare(b, "nl")).forEach(naam => {
+    const eigen = rijen.filter(r => r.student_name === naam);
+    const goed = eigen.filter(r => r.is_correct === true).length;
+    const mcBeantwoord = eigen.filter(r => r.question_type === "mc").length;
+    oh += `<tr><td>${esc(naam)}</td><td>${eigen.length} / ${vragen.length}</td>` +
+          `<td>${mcIndexen.length ? `${goed} / ${mcBeantwoord}` : "n.v.t."}</td></tr>`;
+  });
+  $("overzichtTabel").innerHTML = oh;
+
+  // Detail: alle antwoorden
+  let dh = "<tr><th>Leerling</th><th>#</th><th>Vraag</th><th>Type</th><th>Antwoord</th><th>Goed/fout</th></tr>";
+  rijen.forEach(r => {
+    let gf = "—";
+    if (r.is_correct === true) gf = `<span class="goed">goed</span>`;
+    else if (r.is_correct === false) gf = `<span class="fout-mark">fout</span>`;
+    dh += `<tr><td>${esc(r.student_name)}</td><td>${r.question_index + 1}</td>` +
+          `<td>${esc(r.question_text || "")}</td><td>${r.question_type === "mc" ? "meerkeuze" : "open"}</td>` +
+          `<td>${esc(r.answer || "")}</td><td>${gf}</td></tr>`;
+  });
+  $("detailTabel").innerHTML = dh;
+}
+function esc(s) { return (s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+// ---- Excel-export ----
+$("excelBtn").onclick = () => {
+  if (!rijen.length) { toon("Er zijn nog geen antwoorden om te downloaden.", "fout"); return; }
+  const detail = rijen.map(r => ({
+    Leerling: r.student_name,
+    "Vraag nr": r.question_index + 1,
+    Vraag: r.question_text || "",
+    Type: r.question_type === "mc" ? "meerkeuze" : "open",
+    Antwoord: r.answer || "",
+    "Goed/fout": r.is_correct === true ? "goed" : (r.is_correct === false ? "fout" : ""),
+    Tijdstip: r.created_at ? r.created_at.replace("T", " ").slice(0, 19) : ""
+  }));
+  const vragen = lesInfo.questions || [];
+  const namen = [...new Set(rijen.map(r => r.student_name))].sort((a, b) => a.localeCompare(b, "nl"));
+  const overzicht = namen.map(naam => {
+    const eigen = rijen.filter(r => r.student_name === naam);
+    return {
+      Leerling: naam,
+      Beantwoord: `${eigen.length} / ${vragen.length}`,
+      "Goed (meerkeuze)": eigen.filter(r => r.is_correct === true).length,
+      "Meerkeuze beantwoord": eigen.filter(r => r.question_type === "mc").length
+    };
+  });
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(overzicht), "Overzicht");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detail), "Alle antwoorden");
+  const veiligeTitel = (lesInfo.title || "resultaten").replace(/[^\p{L}\p{N} _-]/gu, "").slice(0, 40).trim() || "resultaten";
+  const datum = new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(wb, `${veiligeTitel} - ${datum}.xlsx`);
+};
+
+// ---- Verversen ----
+$("verversBtn").onclick = laad;
+
+// ---- Wissen ----
+$("wisBtn").onclick = async () => {
+  if (!confirm("Weet je zeker dat je ALLE namen en antwoorden van deze les wilt wissen? Dit kan niet ongedaan worden gemaakt. Download eerst het Excelbestand.")) return;
+  try {
+    const n = await callRpc("yq_wipe_results", { p_token: token });
+    toon(`${n} antwoord(en) gewist. De leerlinggegevens zijn verwijderd.`, "ok");
+    await laad();
+  } catch (e) {
+    toon("Wissen mislukt: " + e.message, "fout");
+  }
+};
+
+// ---- Init ----
+$("tokenBtn").onclick = () => {
+  const t = tokenUitInvoer($("tokenInput").value);
+  if (!t) { toon("Geen geldige token herkend.", "fout"); return; }
+  token = t; laad();
+};
+(function init() {
+  const t = tokenUitInvoer(new URLSearchParams(location.search).get("token") || "");
+  if (t) { token = t; laad(); }
+  else { $("tokenKaart").style.display = "block"; }
+})();
+
+</script>
+</body>
+</html>

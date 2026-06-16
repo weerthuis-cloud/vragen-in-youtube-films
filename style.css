@@ -1,0 +1,106 @@
+:root {
+  --blauw: #1f4e79;
+  --blauw-licht: #2e6da4;
+  --grijs: #f4f6f8;
+  --rand: #d6dde4;
+  --tekst: #1c2733;
+  --groen: #2e7d32;
+  --rood: #c62828;
+  --schaduw: 0 1px 3px rgba(0,0,0,.12);
+}
+* { box-sizing: border-box; }
+body {
+  font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  color: var(--tekst);
+  background: var(--grijs);
+  margin: 0;
+  line-height: 1.5;
+}
+.wrap { max-width: 760px; margin: 0 auto; padding: 24px 18px 80px; }
+.wrap-breed { max-width: 1000px; }
+h1 { font-size: 1.5rem; margin: 0 0 4px; color: var(--blauw); }
+h2 { font-size: 1.15rem; margin: 28px 0 10px; color: var(--blauw); }
+p.sub { margin: 0 0 20px; color: #5a6b7b; }
+.kaart {
+  background: #fff;
+  border: 1px solid var(--rand);
+  border-radius: 10px;
+  padding: 18px;
+  box-shadow: var(--schaduw);
+  margin-bottom: 16px;
+}
+label { display: block; font-weight: 600; margin: 12px 0 4px; }
+input[type=text], input[type=url], textarea, select {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--rand);
+  border-radius: 8px;
+  font-size: 1rem;
+  font-family: inherit;
+  background: #fff;
+}
+textarea { min-height: 70px; resize: vertical; }
+button {
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  border-radius: 8px;
+  padding: 11px 18px;
+  background: var(--blauw);
+  color: #fff;
+  transition: background .15s;
+}
+button:hover { background: var(--blauw-licht); }
+button.secundair { background: #e7edf3; color: var(--blauw); }
+button.secundair:hover { background: #d8e2ec; }
+button.gevaar { background: var(--rood); }
+button.klein { padding: 6px 12px; font-size: .9rem; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.rij { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.melding { padding: 10px 14px; border-radius: 8px; margin: 12px 0; display: none; }
+.melding.fout { background: #fdecea; color: var(--rood); display: block; }
+.melding.ok { background: #e8f5e9; color: var(--groen); display: block; }
+.code-groot {
+  font-size: 2.4rem; font-weight: 800; letter-spacing: 4px;
+  color: var(--blauw); text-align: center; padding: 10px 0;
+}
+.vraag-blok {
+  border: 1px solid var(--rand); border-radius: 8px; padding: 14px;
+  margin-bottom: 12px; background: #fbfcfd;
+}
+.vraag-blok .kop { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.optie-rij { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.optie-rij input[type=text] { flex: 1; }
+.optie-rij input[type=radio] { width: 20px; height: 20px; flex: none; }
+table { width: 100%; border-collapse: collapse; background: #fff; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--rand); font-size: .95rem; vertical-align: top; }
+th { background: var(--blauw); color: #fff; position: sticky; top: 0; }
+.goed { color: var(--groen); font-weight: 700; }
+.fout-mark { color: var(--rood); font-weight: 700; }
+.player-wrap { position: relative; padding-bottom: 56.25%; height: 0; border-radius: 10px; overflow: hidden; background: #000; }
+.player-wrap iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+.center { text-align: center; }
+.muted { color: #5a6b7b; font-size: .9rem; }
+a { color: var(--blauw-licht); }
+.linkdoos { background: var(--grijs); border: 1px dashed var(--rand); border-radius: 8px; padding: 10px 12px; word-break: break-all; font-size: .9rem; margin: 6px 0; }
+.topnav { margin: 0 0 16px; font-size: .95rem; }
+.topnav a { text-decoration: none; font-weight: 600; }
+.bieb-leeg { text-align: center; color: #5a6b7b; padding: 30px 10px; }
+.bieb-item .meta { color: #5a6b7b; font-size: .9rem; margin: 2px 0 10px; }
+.bieb-item .acties { display: flex; gap: 8px; flex-wrap: wrap; }
+.bieb-code { font-weight: 800; letter-spacing: 2px; color: var(--blauw); }
+
+/* Leerling-vraagscherm */
+.vraag-overlay {
+  background: #fff; border: 2px solid var(--blauw); border-radius: 12px;
+  padding: 22px; margin-top: 18px; box-shadow: var(--schaduw);
+}
+.vraag-overlay h2 { margin-top: 0; }
+.keuze {
+  display: block; width: 100%; text-align: left; background: #fff;
+  border: 2px solid var(--rand); color: var(--tekst); margin: 8px 0; padding: 14px 16px;
+}
+.keuze:hover { border-color: var(--blauw-licht); background: #f0f5fa; }
+.keuze.gekozen { border-color: var(--blauw); background: #e7f0f8; }
+.groot-knop { font-size: 1.05rem; padding: 14px 22px; width: 100%; }
